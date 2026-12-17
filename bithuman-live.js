@@ -5,7 +5,7 @@ import { Room, RoomEvent, Track } from 'https://esm.sh/livekit-client@2.22.3?bun
 import { Conversation, Scribe, RealtimeEvents, CommitStrategy } from 'https://esm.sh/@elevenlabs/client@latest?bundle';
 import { ElevenLabsConversationAdapter, CONVERSATION_PROFILES } from './runtime/conversation-adapter.js';
 import { RealtimeVoiceInput } from './runtime/voice-input.js';
-import { createBithumanOutput, createAudioAttachmentGate, captureRemoteGreeting } from './runtime/bithuman-live-output.js?v=1.0.2';
+import { withSubtleDelivery, createBithumanOutput, createAudioAttachmentGate, captureRemoteGreeting } from './runtime/bithuman-live-output.js?v=1.0.3';
 // Experimental opt-in; ordinary ver1 sessions keep their accepted delivery.
 const trialAvatar = new Map([
   ['v2', { label: 'V2', code: 'A40FWX8877' }],
@@ -37,6 +37,9 @@ $('latest').onclick = () => {
 };
 const expressionTest = trialNagi3 && trialAvatar?.label === 'V2.3' &&
   new URLSearchParams(location.search).get('compare') === 'expression';
+const subtleDelivery = trialNagi3 && trialAvatar?.label === 'V2.3' && !expressionTest &&
+  requestedVoiceDelivery === null && new URLSearchParams(location.search).get('emotion') !== 'off';
+if (subtleDelivery) $('voiceLabel').textContent += ' · 感情表現あり';
 const sampleLine = 'ヒロ、あの話の続き、もう少し聞かせてくれる？';
 if (expressionTest) {
   $('voiceLabel').textContent = 'V2.3 · Nagi3 · 表情比較';
@@ -267,7 +270,9 @@ $('start').onclick = async () => {
       }
       return await endSession('4パターンの比較が終わりました。接続を終了しました。');
     }
-    adapter = new ElevenLabsConversationAdapter({ Conversation, agentId: 'agent_8501m0nvtj12ea5vnc21ck26v9sp', memoryConfig: { enabled: true, endpoint: 'https://nagi-memory-adapter.arai-hiroaki0317.workers.dev', userId: 'hiro', threadId: 'nagi-poc-002' }, ttsOutput: output });
+    adapter = new ElevenLabsConversationAdapter({ Conversation, agentId: 'agent_8501m0nvtj12ea5vnc21ck26v9sp', memoryConfig: { enabled: true, endpoint: 'https://nagi-memory-adapter.arai-hiroaki0317.workers.dev', userId: 'hiro', threadId: 'nagi-poc-002' }, ttsOutput: subtleDelivery
+      ? withSubtleDelivery(output, cue => log('voice_cue: ' + cue))
+      : output });
     await adapter.start(CONVERSATION_PROFILES.TEXT_AUDIO, {
       onTiming: timing,
       onMessage: event => { if (event.source === 'ai') appendTranscript('凪: ' + event.message); },

@@ -284,3 +284,35 @@ test('only named trials can select alternate avatars, and health agrees with lau
     assert.equal(seen.at(-1), expected);
   }
 });
+
+import { withSubtleDelivery } from '../runtime/bithuman-live-output.js';
+
+test('only direct, short, unambiguous replies get a single delivery cue', async () => {
+  for (const [line, expected] of [
+    ['ふふ、そう来たか。', '[chuckles] そう来たか。'],
+    ['ヒロ、おめでとう！', '[happy] ヒロ、おめでとう！'],
+    ['それは大変だったね。', '[softly] それは大変だったね。'],
+    ['はぁ…もう、ヒロったら。', '[sighs] もう、ヒロったら。'],
+    ...['ふふ。','はぁ、疲れたね。','よかったね。でも心配だね。','あはは、ごめん。','おめでとうと言った。','「ふふ、そう来たか」','[happy] やったね！','今日はどうする？','ふふ、' + 'あ'.repeat(120)].map(x => [x,x]),
+  ]) {
+    const calls = [];
+    await withSubtleDelivery({ speak: (...args) => calls.push(args) }).speak(line);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0], expected);
+    assert.equal(Boolean(calls[0][1]?.useAgentDelivery), expected !== line);
+  }
+});
+
+test('cue uses agent delivery, then keeps steady delivery for two turns', async () => {
+  const handlers = {}, requests = [];
+  const room = { registerRpcMethod: (key, fn) => { handlers[key] = fn; }, localParticipant: {
+    streamBytes: async () => ({ write: async () => {}, close: () => handlers['lk.playback_finished']({ callerIdentity: 'bithuman-avatar-agent' }) }),
+  } };
+  const raw = createBithumanOutput({ room, endpoint: 'mock', voiceDelivery: 'steady',
+    fetchImpl: async (_, opts) => { requests.push(JSON.parse(opts.body)); return new Response(Uint8Array.of(0, 1)); } });
+  const output = withSubtleDelivery(raw);
+  await raw.speak('やったね！');
+  for (let i = 0; i < 4; i++) assert.equal((await output.speak('やったね！')).ok, true);
+  assert.deepEqual(requests.map(r => r.voice_delivery), ['steady',undefined,'steady','steady',undefined]);
+  assert.deepEqual(requests.map(r => r.text.startsWith('[happy]')), [false,true,false,false,true]);
+});

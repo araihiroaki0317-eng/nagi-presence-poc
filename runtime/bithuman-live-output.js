@@ -10,7 +10,7 @@ export function createBithumanOutput({ room, endpoint, fetchImpl = fetch, timeou
     return '';
   });
   return {
-    async speak(text, { onSourceAudio } = {}) {
+    async speak(text, { onSourceAudio, useAgentDelivery = false } = {}) {
       if (active) return { ok: false, error: 'speech_in_progress' };
       const controller = new AbortController();
       let resolveDone;
@@ -26,7 +26,7 @@ export function createBithumanOutput({ room, endpoint, fetchImpl = fetch, timeou
       const silenceMs = Number.isFinite(startupSilenceMs) ? Math.min(1000, Math.max(0, startupSilenceMs)) : 0;
       const silenceBytes = Math.round(silenceMs * 16) * 2;
       try {
-        const response = await fetchImpl(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, output_format: 'pcm_16000', ...(['soft', 'steady'].includes(voiceDelivery) ? { voice_delivery: voiceDelivery } : {}) }), signal: controller.signal });
+        const response = await fetchImpl(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, output_format: 'pcm_16000', ...(!useAgentDelivery && ['soft', 'steady'].includes(voiceDelivery) ? { voice_delivery: voiceDelivery } : {}) }), signal: controller.signal });
         if (!response.ok || !response.body) throw new Error('tts_http_' + response.status);
         await beforeSend(controller.signal);
         if (controller.signal.aborted) throw new Error('speech_cancelled');
@@ -170,4 +170,39 @@ export function captureRemoteGreeting(track, { onBlob, onError = () => {}, maxMs
     timer = setTimeout(stop, maxMs);
   } catch { onError('received_capture_unsupported'); stop(); }
   return { stop };
+}
+
+// Wrap conversation replies only. Never edit the message stored or shown by the adapter.
+function directedReply(text) {
+  if (text.length > 120 || /[\[\]「」『』]|けれど|だけど|でも|とはいえ/.test(text)) return;
+  if (/^(?:それは|本当に|ほんとに|うん、)?(?:つらかったね|辛かったね|大変だったね|しんどかったね|不安だったね|無理しないでね|ゆっくりでいいよ)[。、…！!]|^話してくれてありがとう。/.test(text))
+    return ['softly', text];
+  if (/つら|辛い|悲し|亡く|病気|心配|不安|失敗|ごめん|怖い|冗談じゃ|苦し|笑えな/.test(text)) return;
+  if (/^(?:ヒロ、)?(?:わあ、|わぁ、|やったね！|本当に|ほんとに)?(?:おめでとう|やったね|よかったね|良かったね|嬉しいね|うれしいね|すごいね)[！!。]/.test(text))
+    return ['happy', text];
+  // Replace a written interjection to avoid laughing or sighing twice.
+  const laugh = text.match(/^(?:ふふっ?|あははっ?|ははは)[、。！! ]+(.+)$/u);
+  if (laugh) return ['chuckles', laugh[1]];
+  const sigh = text.match(/^はぁ[、。… ]+((?:もう、|まったく、|またそれ|しょうがないな).+)$/u);
+  if (sigh) return ['sighs', sigh[1]];
+}
+
+export function withSubtleDelivery(output, onCue = () => {}) {
+  let cooldown = 0;
+  return {
+    ...output,
+    async speak(text, options) {
+      if (cooldown > 0) {
+        cooldown--;
+        return output.speak(text, options);
+      }
+      const direction = directedReply(text);
+      if (!direction) return output.speak(text, options);
+      const [cue, line] = direction;
+      onCue(cue);
+      const result = await output.speak('[' + cue + '] ' + line, { ...options, useAgentDelivery: true });
+      if (result?.ok) cooldown = 2;
+      return result;
+    },
+  };
 }
