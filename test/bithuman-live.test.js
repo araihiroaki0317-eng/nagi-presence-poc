@@ -266,7 +266,7 @@ test('received greeting diagnostics fail gracefully and stop at the time limit',
   assert.equal(stopped, true);
 });
 
-test('only the v2 trial can select the alternate avatar, and health agrees with launch', async t => {
+test('only named trials can select alternate avatars, and health agrees with launch', async t => {
   const seen = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (String(url).endsWith('/runtime-tokens/request')) {
@@ -275,7 +275,7 @@ test('only the v2 trial can select the alternate avatar, and health agrees with 
     }
     return Response.json({});
   });
-  for (const [query, expected] of [['', 'A17VAN5175'], ['?avatar=v2', 'A40FWX8877'], ['?avatar=other', 'A17VAN5175']]) {
+  for (const [query, expected] of [['', 'A17VAN5175'], ['?avatar=v2', 'A40FWX8877'], ['?avatar=v2.3', 'A82XAS9610'], ['?avatar=other', 'A17VAN5175']]) {
     const health = await handleBithumanLive(request('health' + query), env);
     assert.equal((await health.json()).agent_code, expected);
     const { control } = await (await handleBithumanLive(request('prepare', {}), env)).json();

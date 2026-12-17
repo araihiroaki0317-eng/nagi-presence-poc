@@ -7,13 +7,16 @@ import { ElevenLabsConversationAdapter, CONVERSATION_PROFILES } from './runtime/
 import { RealtimeVoiceInput } from './runtime/voice-input.js';
 import { createBithumanOutput, createAudioAttachmentGate, captureRemoteGreeting } from './runtime/bithuman-live-output.js?v=1.0.2';
 // Experimental opt-in; ordinary ver1 sessions keep their accepted delivery.
-const trialAvatar = new URLSearchParams(location.search).get('avatar') === 'v2';
+const trialAvatar = new Map([
+  ['v2', { label: 'V2', code: 'A40FWX8877' }],
+  ['v2.3', { label: 'V2.3', code: 'A82XAS9610' }],
+]).get(new URLSearchParams(location.search).get('avatar'));
 const trialNagi3 = new URLSearchParams(location.search).get('voice') === 'nagi3';
 const requestedVoiceDelivery = new URLSearchParams(location.search).get('voice_delivery');
 const voiceDelivery = requestedVoiceDelivery === 'baseline' ? undefined : ['soft', 'steady'].includes(requestedVoiceDelivery) ? requestedVoiceDelivery : 'steady';
 const W = 'https://nagi-voice-transport.arai-hiroaki0317.workers.dev';
 const $ = id => document.getElementById(id);
-if (trialAvatar && $('voiceLabel')) $('voiceLabel').textContent = trialNagi3 ? 'V2 試用版 · Nagi3' : 'V2 試用版';
+if (trialAvatar && $('voiceLabel')) $('voiceLabel').textContent = trialAvatar.label + ' 試用版' + (trialNagi3 ? ' · Nagi3' : '');
 else if (trialNagi3 && $('voiceLabel')) $('voiceLabel').textContent = '試用版 · Nagi3';
 function appendTranscript(text) {
   const transcript = $('transcript');
@@ -104,7 +107,7 @@ async function call(action, body) {
   const probe = action === 'health' && new URLSearchParams(location.search).get('audio_check') === '1';
   const endpoint = new URL(W + '/bithuman-live/' + action);
   if (probe) endpoint.searchParams.set('audio_check', '1');
-  if (trialAvatar && (action === 'health' || action === 'start')) endpoint.searchParams.set('avatar', 'v2');
+  if (trialAvatar && (action === 'health' || action === 'start')) endpoint.searchParams.set('avatar', trialAvatar.label.toLowerCase());
   const response = await fetch(endpoint.href, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: action === 'stop' });
   const data = await response.json();
   timing({ stage: 'startup_' + action + '_ms', ms: performance.now() - startedAt });
@@ -384,7 +387,7 @@ async function initialize() {
       saveControl('');
     }
     const health = await call('health');
-    if (trialAvatar && health.agent_code !== 'A40FWX8877') throw new Error('V2の準備中です。少し待って再読み込みしてください。');
+    if (trialAvatar && health.agent_code !== trialAvatar.code) throw new Error(trialAvatar.label + 'の準備中です。少し待って再読み込みしてください。');
     log('設定確認: OK / avatar: ' + health.agent_code);
     ready = true;
     status('開始すると凪が挨拶し、自動で音声入力を開始します。');
