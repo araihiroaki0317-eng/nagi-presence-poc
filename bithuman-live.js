@@ -46,8 +46,9 @@ let viewer, sender, adapter, output, voiceInput, control = '', connected = false
 const status = text => { $('status').textContent = text; };
 const log = text => { $('debug').textContent += text + '\n'; };
 const timing = ({ stage, ms }) => log(stage + ': ' + Math.round(ms) + ' ms');
+let ready = false;
 function controls() {
-  $('start').disabled = connected || busy || stopping || launching || Boolean(control);
+  $('start').disabled = !ready || connected || busy || stopping || launching || Boolean(control);
   $('stop').disabled = !control || stopping;
   $('mic').textContent = muted ? 'マイクを再開' : 'マイクをミュート';
   $('text').disabled = busy || stopping || launching;
@@ -70,7 +71,11 @@ async function call(action, body) {
   const response = await fetch(W + '/bithuman-live/' + action, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: action === 'stop' });
   const data = await response.json();
   timing({ stage: 'startup_' + action + '_ms', ms: performance.now() - startedAt });
-  if (!response.ok || !data.ok) throw new Error(data.error || ('設定が必要: ' + (data.missing || []).join(', ')));
+  if (!response.ok || !data.ok) {
+    const error = new Error(data.error || ('設定が必要: ' + (data.missing || []).join(', ')));
+    error.httpStatus = response.status;
+    throw error;
+  }
   return data;
 }
 function saveControl(value) { control = value; if (value) localStorage.setItem(pendingKey, value); else localStorage.removeItem(pendingKey); }
@@ -280,7 +285,7 @@ $('mic').onclick = async () => {
   else { attention.engage(); await listenAutomatically(); }
 };
 $('composer').onsubmit = event => { event.preventDefault(); void sendText($('text').value); };
-$('stop').onclick = () => void endSession();
+$('stop').onclick = () => { if (ready) void endSession(); else void initialize(); };
 $('copyDebug').onclick = async () => {
   try {
     await navigator.clipboard.writeText($('debug').textContent);
@@ -302,10 +307,52 @@ $('play').onclick = async () => {
 };
 document.addEventListener('visibilitychange', () => { if (document.hidden && control) void endSession('画面を離れたため終了しました。'); });
 window.addEventListener('pagehide', () => { if (control) { navigator.sendBeacon(W + '/bithuman-live/stop', new Blob([JSON.stringify({ control })], { type: 'text/plain' })); void viewer?.disconnect(); void sender?.disconnect(); } });
-try {
-  const pending = localStorage.getItem(pendingKey);
-  if (pending) { saveControl(pending); await endSession('前回の接続を終了しました。'); if (control) throw new Error('前回の終了確認が必要です'); }
-  const health = await call('health'); log('設定確認: OK / avatar: ' + health.agent_code);
-  status('開始すると凪が挨拶し、自動で音声入力を開始します。'); controls();
-} catch (error) { status(error.message); log(error.message); }
-
+// An expired control can never be retried successfully. Require the Worker
+// rejection as well as local expiry. Never treat this as an upstream stop ACK.
+function expiredControl(value) {
+  try {
+    const [payload, mac, ...rest] = value.split('.');
+    if (!payload || !mac || rest.length) return false;
+    const { room, exp } = JSON.parse(atob(payload.replaceAll('-', '+').replaceAll('_', '/')));
+    return /^nagi-bh-[a-f0-9-]{36}$/.test(room) && Number.isSafeInteger(exp) && exp > 0 && exp <= Date.now() / 1000;
+  } catch { return false; }
+}
+async function initialize() {
+  if (busy || stopping || ready) return;
+  busy = true;
+  try {
+    const pending = localStorage.getItem(pendingKey);
+    control = pending || '';
+    stopping = Boolean(control);
+    controls();
+    if (pending) {
+      status('前回の終了を確認しています。');
+      try {
+        const result = await call('stop', { control: pending });
+        if (!result.session_end_acknowledged) throw new Error('bithuman_end_not_acknowledged');
+        log('前回の終了確認: OK');
+      } catch (error) {
+        if (error.httpStatus !== 403 || error.message !== 'invalid_session_control' || !expiredControl(pending)) throw error;
+        log('前回の終了情報は期限切れです。終了応答は未確認です。');
+      }
+      const current = localStorage.getItem(pendingKey);
+      if (current && current !== pending) {
+        control = '';
+        throw new Error('別の接続があります。終了後に再読み込みしてください。');
+      }
+      saveControl('');
+    }
+    const health = await call('health');
+    log('設定確認: OK / avatar: ' + health.agent_code);
+    ready = true;
+    status('開始すると凪が挨拶し、自動で音声入力を開始します。');
+  } catch (error) {
+    log(error.message);
+    status(control ? '前回の終了を確認できません。「終了」で再試行してください。' : error.message);
+  } finally {
+    stopping = false;
+    busy = false;
+    controls();
+  }
+}
+await initialize();
