@@ -11,3 +11,8 @@ NAGI_RESPOND_ENDPOINT = "https://nagi-memory-adapter.arai-hiroaki0317.workers.de
 # Secrets remain in Cloudflare; they are not inherited from production.
 [previews.vars]
 NAGI_RESPOND_ENDPOINT = "https://nagi-memory-adapter.arai-hiroaki0317.workers.dev"
+
+[observability.logs]
+enabled = true
+invocation_logs = false
+head_sampling_rate = 1

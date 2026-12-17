@@ -49,6 +49,22 @@ async function roomCall(env, method, body, video) {
   if (!response.ok && !(method === 'DeleteRoom' && response.status === 404)) throw new Error('livekit_' + method + '_http_' + response.status);
   return response;
 }
+// Never log the request, session capability, IDs, or user-provided keys.
+function logAudioSummary(input, probe = false) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return;
+  const metrics = {};
+  for (const key of ['windows', 'interval_ms', 'packetsReceived', 'packetsLost',
+    'packetsDiscarded', 'totalSamplesReceived', 'concealedSamples', 'silentConcealedSamples',
+    'concealmentEvents', 'jitter_ms', 'mean_buffer_ms', 'tts_receive_max_wait_ms',
+    'audio_send_max_wait_ms', 'device_waits', 'replies']) {
+    const n = input[key];
+    if (Number.isSafeInteger(n) && n >= (key === 'packetsLost' ? -100000 : 0) && n <= 50000000) metrics[key] = n;
+  }
+  if (Object.hasOwn(metrics, 'windows')) {
+    try { console.log({ message: 'nagi_audio_v1', probe: Number(probe), ...metrics }); } catch {}
+  }
+}
+
 export async function handleBithumanLive(request, env) {
   const url = new URL(request.url);
   if (!url.pathname.startsWith('/bithuman-live/')) return null;
@@ -60,6 +76,10 @@ export async function handleBithumanLive(request, env) {
   if (!['health', 'verify', 'prepare', 'start', 'stop'].includes(action)) return send({ ok: false, error: 'not_found' }, 404);
   if (request.method !== (['health', 'verify'].includes(action) ? 'GET' : 'POST')) return send({ ok: false, error: 'method_not_allowed' }, 405);
   const missing = ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET', 'BITHUMAN_API_SECRET', 'ELEVENLABS_API_KEY'].filter(name => !env[name]);
+  // Fixed, synthetic check for the private log reader. No upstream calls.
+  if (action === 'health' && url.searchParams.get('audio_check') === '1') {
+    logAudioSummary({ windows: 1, jitter_ms: 7, packetsReceived: 50 }, true);
+  }
   if (action === 'health') return send({ ok: missing.length === 0, configured: missing.length === 0, missing, agent_code: env.BITHUMAN_AGENT_CODE || 'A17VAN5175', max_session_seconds: 300 });
   if (missing.length) return send({ ok: false, error: 'missing_configuration', missing }, 503);
   try {
@@ -78,6 +98,7 @@ export async function handleBithumanLive(request, env) {
     try { input = await request.json(); } catch { return send({ ok: false, error: 'invalid_json' }, 400); }
     const claims = await readControl(env, input.control);
     if (action === 'stop') {
+      if (claims.session_id) logAudioSummary(input.audio);
       let ended = !claims.session_id;
       if (claims.session_id) {
         try {
@@ -106,4 +127,3 @@ export async function handleBithumanLive(request, env) {
     return send({ ok: false, error: safe }, safe === 'invalid_session_control' ? 403 : 502);
   }
 }
-

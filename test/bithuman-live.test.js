@@ -54,7 +54,15 @@ test('session uses separate viewer/sender grants and scoped stop capability', as
   assert.equal(calls.length, 1);
   const start = await (await handleBithumanLive(request('start', { control: prep.control }), env)).json();
   assert.equal(start.session_id, 'cs_test');
-  const stop = await (await handleBithumanLive(request('stop', { control: start.control }), env)).json();
+  const logs = [];
+  t.mock.method(console, 'log', value => logs.push(value));
+  const audio = { windows: 3, packetsLost: -1, jitter_ms: 7, text: 'private',
+    probe: 1, id: 1234, replies: '5', device_waits: -1, packetsReceived: 999999999 };
+  const invalid = await handleBithumanLive(request('stop', { control: 'invalid', audio }), env);
+  assert.equal(invalid.status, 403);
+  assert.equal(logs.length, 0);
+  const stop = await (await handleBithumanLive(request('stop', { control: start.control, audio }), env)).json();
+  assert.deepEqual(logs, [{ message: 'nagi_audio_v1', probe: 0, windows: 3, packetsLost: -1, jitter_ms: 7 }]);
   assert.equal(stop.room_deleted, true); assert.equal(stop.session_end_acknowledged, true);
   assert.ok(calls.at(-1).endsWith('/DeleteRoom'));
 });
@@ -257,4 +265,3 @@ test('received greeting diagnostics fail gracefully and stop at the time limit',
   await new Promise(resolve => setTimeout(resolve, 15));
   assert.equal(stopped, true);
 });
-

@@ -60,11 +60,12 @@ main.compact-input #latest{min-height:32px}
 <p>挨拶の後はそのまま話せます。12秒間発話がなければ「凪」と単独で呼びかけて再開します。呼びかけ待ち中も音声認識は動作します。周囲の人の声との識別や、返答中の割り込みには未対応です。</p>
 <div id="sourcePreview" hidden><p>挨拶の元音声（アバターへ送った音声・最大15秒）。会話終了後に比較できます。ページを閉じると消えます。</p><audio id="sourceAudio" controls preload="none" style="width:100%"></audio></div>
 <div id="receivedPreview" hidden><p>挨拶の受信音声（端末で再収録・最大20秒）。冒頭に無音が入る場合があります。マイク音声は含みません。ページを閉じると消えます。</p><audio id="receivedAudio" controls preload="none" style="width:100%"></audio></div>
+<p>音切れの調査用に、終了時に通信と再生の統計値を送信します。診断に音声や会話内容は含めません。</p>
 <details><summary>接続情報</summary><button id="copyDebug" type="button">ログをコピー</button><pre id="debug"></pre></details></div></details>
 <div id="transcript" role="log" aria-label="凪との会話" aria-live="polite" aria-relevant="additions" tabindex="0"></div>
 <button id="latest" hidden>最新の会話へ ↓</button>
 <form id="composer" class="row"><input id="text" aria-label="凪へのメッセージ" placeholder="文字でも話せます（送信は接続後）" maxlength="1000"><button id="send" disabled>送信</button></form>
-</main><script type="module" src="./bithuman-live.js?v=1.0.5"></script><script>
+</main><script type="module" src="./bithuman-live.js?v=1.0.6"></script><script>
 const viewport = window.visualViewport;
 const main = document.querySelector('main');
 function fitVisibleViewport() {
@@ -93,4 +94,3 @@ document.addEventListener('focusin', scheduleViewportFit);
 document.addEventListener('focusout', scheduleViewportFit);
 fitVisibleViewport();
 </script></body></html>
-

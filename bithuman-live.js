@@ -39,13 +39,42 @@ const audioEvent = name => { if (sessionStartedAt) log('audio_event +' + Math.ro
 for (const name of ['playing', 'waiting', 'stalled', 'pause', 'emptied']) {
   $('avatarAudio').addEventListener(name, () => audioEvent('device_' + name));
 }
+$('avatarAudio').addEventListener('waiting', () => {
+  if (audioSummary && $('avatarAudio').currentTime > 0) audioSummary.device_waits++;
+});
 let sourceAudioUrl = '', receivedAudioUrl = '', receivedCapture = null;
 let previewGeneration = 0;
 let micRequestedAt = 0;
 let viewer, sender, adapter, output, voiceInput, control = '', connected = false, busy = false, stopping = false, launching = false, cancelLaunch = false, timer, micTimer, micStarting = false, tokenPromise = null, tokenCreatedAt = 0;
 const status = text => { $('status').textContent = text; };
 const log = text => { $('debug').textContent += text + '\n'; };
-const timing = ({ stage, ms }) => log(stage + ': ' + Math.round(ms) + ' ms');
+// Per-call totals and peaks only. Missing WebRTC counters remain absent.
+let audioSummary = null;
+function collectAudio(sample) {
+  if (!audioSummary || !Number.isFinite(sample.interval_ms)) return;
+  audioSummary.windows++;
+  for (const key of ['interval_ms', 'packetsReceived', 'packetsLost', 'packetsDiscarded',
+    'totalSamplesReceived', 'concealedSamples', 'silentConcealedSamples', 'concealmentEvents']) {
+    if (Number.isFinite(sample[key])) audioSummary[key] = (audioSummary[key] || 0) + sample[key];
+  }
+  for (const key of ['jitter_ms', 'mean_buffer_ms']) {
+    if (Number.isFinite(sample[key])) audioSummary[key] = Math.max(audioSummary[key] || 0, sample[key]);
+  }
+}
+function stopBody() {
+  const audio = audioSummary;
+  audioSummary = null; // pagehide and visibilitychange may both send a stop
+  return audio ? { control, audio } : { control };
+}
+const timing = ({ stage, ms }) => {
+  if (audioSummary && Number.isFinite(ms)) {
+    if (stage === 'reply_audio_duration_ms') audioSummary.replies++;
+    if (stage === 'tts_receive_max_wait_ms' || stage === 'audio_send_max_wait_ms') {
+      audioSummary[stage] = Math.max(audioSummary[stage] || 0, Math.round(ms));
+    }
+  }
+  log(stage + ': ' + Math.round(ms) + ' ms');
+};
 let ready = false;
 function controls() {
   $('start').disabled = !ready || connected || busy || stopping || launching || Boolean(control);
@@ -68,7 +97,8 @@ function prefetchScribeToken() {
 }
 async function call(action, body) {
   const startedAt = performance.now();
-  const response = await fetch(W + '/bithuman-live/' + action, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: action === 'stop' });
+  const probe = action === 'health' && new URLSearchParams(location.search).get('audio_check') === '1';
+  const response = await fetch(W + '/bithuman-live/' + action + (probe ? '?audio_check=1' : ''), body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: action === 'stop' });
   const data = await response.json();
   timing({ stage: 'startup_' + action + '_ms', ms: performance.now() - startedAt });
   if (!response.ok || !data.ok) {
@@ -88,7 +118,7 @@ async function endSession(message = '終了しました。') {
   await voiceInput?.stop().catch(() => {});
   await adapter?.end().catch(() => {});
   // Delete the room even if an audio RPC cannot complete.
-  const cleanup = control ? call('stop', { control }) : Promise.resolve(null);
+  const cleanup = control ? call('stop', stopBody()) : Promise.resolve(null);
   const [cleanupResult] = await Promise.allSettled([cleanup, output?.stop(), viewer?.disconnect(), sender?.disconnect()]);
   try {
     if (cleanupResult.status === 'rejected') throw cleanupResult.reason;
@@ -132,6 +162,7 @@ $('start').onclick = async () => {
   const check = () => { if (cancelLaunch) throw new Error('接続を中止しました'); };
   busy = true; controls(); status('接続しています。');
   viewer = new Room(); sender = new Room(); audioBlocked = false;
+  audioSummary = { windows: 0, replies: 0, device_waits: 0 };
   sessionStartedAt = performance.now();
   audioAttachment = createAudioAttachmentGate();
   const sessionAudioAttachment = audioAttachment;
@@ -157,7 +188,10 @@ $('start').onclick = async () => {
         const audio = $('avatarAudio'); track.attach(audio);
         audio.muted = false; audio.volume = 1;
         audioMonitor?.stop();
-        audioMonitor = monitorAvatarAudio(track, sample => audioEvent('receiver ' + JSON.stringify(sample)));
+        audioMonitor = monitorAvatarAudio(track, sample => {
+          collectAudio(sample);
+          audioEvent('receiver ' + JSON.stringify(sample));
+        });
         log('audio_element: rate=' + audio.playbackRate + ' / volume=' + audio.volume + ' / attached=' + track.attachedElements.length);
         if (captureReceived && !receivedCapture) receivedCapture = captureRemoteGreeting(track.mediaStreamTrack, {
           onBlob: blob => {
@@ -306,7 +340,7 @@ $('play').onclick = async () => {
   } catch (error) { audioBlocked = true; $('play').hidden = false; log('端末音声: 手動再生失敗 / ' + error.name); }
 };
 document.addEventListener('visibilitychange', () => { if (document.hidden && control) void endSession('画面を離れたため終了しました。'); });
-window.addEventListener('pagehide', () => { if (control) { navigator.sendBeacon(W + '/bithuman-live/stop', new Blob([JSON.stringify({ control })], { type: 'text/plain' })); void viewer?.disconnect(); void sender?.disconnect(); } });
+window.addEventListener('pagehide', () => { if (control) { navigator.sendBeacon(W + '/bithuman-live/stop', new Blob([JSON.stringify(stopBody())], { type: 'text/plain' })); void viewer?.disconnect(); void sender?.disconnect(); } });
 // An expired control can never be retried successfully. Require the Worker
 // rejection as well as local expiry. Never treat this as an upstream stop ACK.
 function expiredControl(value) {
