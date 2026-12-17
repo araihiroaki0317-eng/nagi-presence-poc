@@ -7,10 +7,12 @@ import { ElevenLabsConversationAdapter, CONVERSATION_PROFILES } from './runtime/
 import { RealtimeVoiceInput } from './runtime/voice-input.js';
 import { createBithumanOutput, createAudioAttachmentGate, captureRemoteGreeting } from './runtime/bithuman-live-output.js?v=1.0.2';
 // Experimental opt-in; ordinary ver1 sessions keep their accepted delivery.
+const trialNagi3 = new URLSearchParams(location.search).get('voice') === 'nagi3';
 const requestedVoiceDelivery = new URLSearchParams(location.search).get('voice_delivery');
 const voiceDelivery = requestedVoiceDelivery === 'baseline' ? undefined : ['soft', 'steady'].includes(requestedVoiceDelivery) ? requestedVoiceDelivery : 'steady';
 const W = 'https://nagi-voice-transport.arai-hiroaki0317.workers.dev';
 const $ = id => document.getElementById(id);
+if (trialNagi3 && $('voiceLabel')) $('voiceLabel').textContent = '試用版 · Nagi3';
 function appendTranscript(text) {
   const transcript = $('transcript');
   const follow = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight <= 40;
@@ -179,7 +181,7 @@ $('start').onclick = async () => {
     await call('verify'); check();
     const prep = await call('prepare', {}); saveControl(prep.control); controls(); check();
     await audioUnlock; check();
-    output = createBithumanOutput({ room: sender, endpoint: W + '/tts', startupSilenceMs, voiceDelivery, onTiming: timing, beforeSend: signal => sessionAudioAttachment.wait(signal) });
+    output = createBithumanOutput({ room: sender, endpoint: W + (trialNagi3 ? '/tts?voice=nagi3' : '/tts'), startupSilenceMs, voiceDelivery, onTiming: timing, beforeSend: signal => sessionAudioAttachment.wait(signal) });
     viewer.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
       log('受信トラック: ' + participant.identity + ' / ' + track.kind);
       if (!['bithuman-avatar-agent', 'nagi-audio-sender'].includes(participant.identity)) return;

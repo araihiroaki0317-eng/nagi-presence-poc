@@ -289,7 +289,10 @@ export default {
       });
       if (!agentResponse.ok) return Response.json({ ok: false, error: 'agent_config_unavailable', status: agentResponse.status }, { status: 502 });
       const agent = await agentResponse.json();
-      const voiceId = agent?.conversation_config?.tts?.voice_id;
+      // Only the approved comparison voice can override the agent default.
+      const voiceId = url.searchParams.get('voice') === 'nagi3'
+        ? 'USnAOgxIAqRYEvL2XwEU'
+        : agent?.conversation_config?.tts?.voice_id;
       if (!voiceId) return Response.json({ ok: false, error: 'agent_voice_missing' }, { status: 502 });
 
       const speech = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=${encodeURIComponent(input?.output_format === 'pcm_16000' ? 'pcm_16000' : input?.output_format === 'pcm_24000' ? 'pcm_24000' : 'mp3_44100_128')}`, {
