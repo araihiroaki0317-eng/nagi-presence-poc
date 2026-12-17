@@ -80,7 +80,9 @@ export async function handleBithumanLive(request, env) {
   if (action === 'health' && url.searchParams.get('audio_check') === '1') {
     logAudioSummary({ windows: 1, jitter_ms: 7, packetsReceived: 50 }, true);
   }
-  if (action === 'health') return send({ ok: missing.length === 0, configured: missing.length === 0, missing, agent_code: env.BITHUMAN_AGENT_CODE || 'A17VAN5175', max_session_seconds: 300 });
+  // The client selects a named trial, never an arbitrary agent ID.
+  const agentCode = url.searchParams.get('avatar') === 'v2' ? 'A40FWX8877' : (env.BITHUMAN_AGENT_CODE || 'A17VAN5175');
+  if (action === 'health') return send({ ok: missing.length === 0, configured: missing.length === 0, missing, agent_code: agentCode, max_session_seconds: 300 });
   if (missing.length) return send({ ok: false, error: 'missing_configuration', missing }, 503);
   try {
     liveKitURL(env);
@@ -113,7 +115,7 @@ export async function handleBithumanLive(request, env) {
     const avatarToken = await signLiveKit(env, { sub: AVATAR, kind: 'agent', attributes: { 'lk.publish_on_behalf': SENDER }, video: { roomJoin: true, room: claims.room, canPublish: true, canPublishData: true, canSubscribe: true } });
     const response = await fetch('https://api.bithuman.ai/v1/runtime-tokens/request', {
       method: 'POST', headers: { 'api-secret': env.BITHUMAN_API_SECRET, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'gpu', model: 'essence-2', agent_id: env.BITHUMAN_AGENT_CODE || 'A17VAN5175', livekit_url: env.LIVEKIT_URL, livekit_token: avatarToken, room_name: claims.room }),
+      body: JSON.stringify({ mode: 'gpu', model: 'essence-2', agent_id: agentCode, livekit_url: env.LIVEKIT_URL, livekit_token: avatarToken, room_name: claims.room }),
     });
     let result; try { result = await response.json(); } catch { result = null; }
     if (!response.ok || result?.avatar_session_started !== true || !result?.session_id) {
