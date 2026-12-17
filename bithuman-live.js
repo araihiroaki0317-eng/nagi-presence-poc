@@ -35,6 +35,17 @@ $('latest').onclick = () => {
   $('transcript').scrollTop = $('transcript').scrollHeight;
   $('latest').hidden = true;
 };
+const expressionTest = trialNagi3 && trialAvatar?.label === 'V2.3' &&
+  new URLSearchParams(location.search).get('compare') === 'expression';
+const sampleLine = 'ヒロ、あの話の続き、もう少し聞かせてくれる？';
+if (expressionTest) {
+  $('voiceLabel').textContent = 'V2.3 · Nagi3 · 表情比較';
+  $('start').textContent = '4つの声を再生';
+  $('mic').style.display = $('composer').style.display = 'none';
+  $('help').querySelectorAll('p')[0].textContent = '同じセリフを4回再生し、自動で終了します。途中で終了もできます。';
+  $('help').querySelectorAll('p')[2].textContent = 'マイクや会話履歴は使いません。声や表情の変化は再生ごとに異なる場合があります。';
+  $('transcript').textContent = '「' + sampleLine + '」\n普通 → 嬉しそう → 小さく笑う → 真剣\n声が変わったとき、口の開き以外に目元や口角も変わるか見比べてください。';
+}
 const pendingKey = 'nagi.bithuman.pending-stop.v1';
 const attention = createLiveAttention();
 let muted = false, listenTask = null, sessionGeneration = 0;
@@ -180,16 +191,18 @@ $('start').onclick = async () => {
   // Invoke while the start gesture is still active, before permission/network awaits.
   const audioUnlock = viewer.startAudio().catch(() => { audioBlocked = true; $('play').hidden = false; });
   try {
-    status('マイクの使用を許可してください。');
-    const permissionStartedAt = performance.now();
-    const permissionStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-    timing({ stage: 'startup_permission_ms', ms: performance.now() - permissionStartedAt });
-    permissionStream.getTracks().forEach(track => track.stop()); check();
+    if (!expressionTest) {
+      status('マイクの使用を許可してください。');
+      const permissionStartedAt = performance.now();
+      const permissionStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      timing({ stage: 'startup_permission_ms', ms: performance.now() - permissionStartedAt });
+      permissionStream.getTracks().forEach(track => track.stop()); check();
+    }
     status('接続しています。');
     await call('verify'); check();
     const prep = await call('prepare', {}); saveControl(prep.control); controls(); check();
     await audioUnlock; check();
-    output = createBithumanOutput({ room: sender, endpoint: W + (trialNagi3 ? '/tts?voice=nagi3' : '/tts'), startupSilenceMs, voiceDelivery, onTiming: timing, beforeSend: signal => sessionAudioAttachment.wait(signal) });
+    output = createBithumanOutput({ room: sender, endpoint: W + (trialNagi3 ? '/tts?voice=nagi3' : '/tts'), startupSilenceMs, voiceDelivery: expressionTest ? undefined : voiceDelivery, onTiming: timing, beforeSend: signal => sessionAudioAttachment.wait(signal) });
     viewer.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
       log('受信トラック: ' + participant.identity + ' / ' + track.kind);
       if (!['bithuman-avatar-agent', 'nagi-audio-sender'].includes(participant.identity)) return;
@@ -225,7 +238,7 @@ $('start').onclick = async () => {
     await sender.connect(prep.url, prep.sender_token); check();
     await viewer.startAudio().catch(() => { $('play').hidden = false; });
     check();
-    void prefetchScribeToken();
+    if (!expressionTest) void prefetchScribeToken();
     const start = await call('start', { control }); saveControl(start.control); check();
     log('session: ' + start.session_id + ' / model: ' + start.model);
     sessionLimit = createSessionLimit({ seconds: prep.max_session_seconds, isBusy: () => busy,
@@ -240,6 +253,20 @@ $('start').onclick = async () => {
       sender.on(RoomEvent.ParticipantConnected, joined);
     });
     check();
+    if (expressionTest) {
+      // The same voice and agent settings for all four clips. Only the cue varies.
+      const samples = [['普通', ''], ['嬉しそう', '[happy] '], ['小さく笑う', '[chuckles] '], ['真剣', '[serious] ']];
+      for (const [i, [label, cue]] of samples.entries()) {
+        if (cancelLaunch || sessionLimit?.expired) return await endSession('比較を終了しました。');
+        status((i + 1) + ' / 4　' + label);
+        const result = await output.speak(cue + sampleLine);
+        if (cancelLaunch) return;
+        if (!result?.ok) return await endSession(label + 'の再生に失敗しました。');
+        await new Promise(resolve => setTimeout(resolve, 1400));
+        if (cancelLaunch) return;
+      }
+      return await endSession('4パターンの比較が終わりました。接続を終了しました。');
+    }
     adapter = new ElevenLabsConversationAdapter({ Conversation, agentId: 'agent_8501m0nvtj12ea5vnc21ck26v9sp', memoryConfig: { enabled: true, endpoint: 'https://nagi-memory-adapter.arai-hiroaki0317.workers.dev', userId: 'hiro', threadId: 'nagi-poc-002' }, ttsOutput: output });
     await adapter.start(CONVERSATION_PROFILES.TEXT_AUDIO, {
       onTiming: timing,
@@ -390,7 +417,7 @@ async function initialize() {
     if (trialAvatar && health.agent_code !== trialAvatar.code) throw new Error(trialAvatar.label + 'の準備中です。少し待って再読み込みしてください。');
     log('設定確認: OK / avatar: ' + health.agent_code);
     ready = true;
-    status('開始すると凪が挨拶し、自動で音声入力を開始します。');
+    status(expressionTest ? '再生すると利用枠を消費します。4回で自動終了します。' : '開始すると凪が挨拶し、自動で音声入力を開始します。');
   } catch (error) {
     log(error.message);
     status(control ? '前回の終了を確認できません。「終了」で再試行してください。' : error.message);
